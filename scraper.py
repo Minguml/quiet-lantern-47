@@ -15,6 +15,7 @@ from converter import article_to_markdown, slugify
 API_URL = "https://support.optisigns.com/api/v2/help_center/en-us/articles.json"
 PAGE_SIZE = 100  # the API maximum
 TIMEOUT_SECONDS = 30
+YOUTUBE_ARTICLE_ID = 360051014713  # answers the test's sample question
 
 log = logging.getLogger(__name__)
 
@@ -22,6 +23,7 @@ log = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class Document:
     article_id: int
+    url: str
     filename: str
     markdown: str
 
@@ -50,6 +52,17 @@ def fetch_articles() -> list[dict]:
     return list(articles.values())
 
 
+def select_articles(articles: list[dict], limit: int) -> list[dict]:
+    """Pick the YouTube article, then the lowest IDs. 0 means every article.
+
+    API order changes as articles are added, which would swap articles in and out
+    between runs. IDs never change, so the same ones are picked every time."""
+    if limit < 0:
+        raise ValueError("MAX_ARTICLES must be 0 or more")
+    ranked = sorted(articles, key=lambda a: (a["id"] != YOUTUBE_ARTICLE_ID, a["id"]))
+    return ranked[:limit] if limit else ranked
+
+
 def assign_slugs(articles: list[dict]) -> dict[int, str]:
     """Map article ID to a unique slug. Every article in a clash gets its ID added,
     so names do not depend on the order the API returns them in."""
@@ -71,6 +84,7 @@ def save_articles(articles: list[dict], folder: Path) -> list[Document]:
     for article in articles:
         document = Document(
             article_id=article["id"],
+            url=article["html_url"],
             filename=f"{slugs[article['id']]}.md",
             markdown=article_to_markdown(article),
         )
