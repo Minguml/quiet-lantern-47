@@ -1,22 +1,28 @@
 # Support docs assistant
 
-Scrapes the OptiSigns Help Center into Markdown. It then uploads new and changed articles to a Gemini File Search store. It is built to run once a day.
+Scrapes the OptiSigns Help Center into Markdown, uploads new and changed articles to a Gemini File Search store, and answers questions from them.
 
-## Run locally
+## Setup
 
-Needs Python 3.12.
+Needs Python 3.12 or newer.
 
 ```
 python -m venv .venv
 source .venv/bin/activate    # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-python main.py               # scrape and upload
-python ask.py "How do I add a YouTube video?"
 ```
 
-First copy `.env.sample` to `.env` and add a [Gemini API key](https://aistudio.google.com/api-keys). `MAX_ARTICLES` is optional: it defaults to 30, and 0 means all (about 400, 12 minutes the first time). Articles are written to `articles/<slug>.md`.
+Copy `.env.sample` to `.env` and add a [Gemini API key](https://aistudio.google.com/api-keys). `MAX_ARTICLES` defaults to 30; 0 means all (about 400, 12 minutes the first time).
 
-## Run with Docker
+## Run locally
+
+```
+python main.py               # scrape and upload; files go to articles/<slug>.md
+python ask.py "How do I add a YouTube video?"
+pip install -r requirements-dev.txt && python -m pytest
+```
+
+With Docker:
 
 ```
 docker build -t main.py .
@@ -25,7 +31,9 @@ docker run -e API_KEY=... main.py
 
 ## Daily job
 
-Each stored article carries its ID and the SHA-256 of its Markdown, so the job needs no disk of its own. A new ID is added, a changed hash is uploaded and then replaces the old copy, and a matching hash is skipped. If `GIST_ID` and `GITHUB_TOKEN` are set, each run adds its counts to a public Gist. Articles deleted from the Help Center stay in the store.
+**[Job log](https://gist.github.com/Minguml/c3668ebc0cd363960755bc39b8d55119)**: each run adds a line with its added, updated and skipped counts.
+
+A Render cron job runs the image daily at 01:00 UTC with `MAX_ARTICLES=0`. Each stored article carries its ID and the SHA-256 of its Markdown, so the job needs no disk. A new ID is added, a changed hash is uploaded and then replaces the old copy, and a matching hash is skipped.
 
 ## Chunking
 
@@ -33,6 +41,10 @@ Chunks are 512 tokens, the most Gemini allows, so one chunk can hold a whole set
 
 ## Sample answer
 
-This goes through the Gemini API with the test's system prompt. AI Studio's chat did not offer a way to attach a File Search store.
-
 ![Answer to "How do I add a YouTube video?"](screenshot.png)
+
+AI Studio's chat did not offer a way to attach a File Search store, so `ask.py` sends the test's system prompt through the API. It adds the "Article URL:" lines from Gemini's citations when the model leaves them out.
+
+## Not included
+
+Articles deleted from the Help Center stay in the store.
