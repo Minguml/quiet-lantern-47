@@ -3,7 +3,7 @@
 import re
 import unicodedata
 
-from bs4 import BeautifulSoup, Comment
+from bs4 import BeautifulSoup, Comment, Tag
 from markdownify import MarkdownConverter
 
 NOISE_TAGS = ["script", "style", "noscript", "nav", "form", "button", "svg", "colgroup"]
@@ -20,7 +20,7 @@ class ArticleConverter(MarkdownConverter):
 
     def escape(self, text, parent_tags):
         # Unescaped, "<your tenant>" reads as an HTML tag and disappears.
-        return re.sub(r"<(?=[A-Za-z/])", r"\\<", super().escape(text, parent_tags))
+        return re.sub(r"<(?=[A-Za-z/])", r"\\<", super().escape(text, parent_tags))  # pyright: ignore[reportAttributeAccessIssue]
 
 
 def slugify(title: str) -> str:
@@ -71,15 +71,17 @@ def _replace_embeds(soup: BeautifulSoup) -> None:
     """Players cannot run in Markdown, so keep them as links."""
     for embed in soup.find_all(["iframe", "video"]):
         source = embed.get("src")
-        if not source:
+        if not isinstance(source, str) or not source:
             embed.decompose()
             continue
         if source.startswith("//"):
             source = "https:" + source
         link = soup.new_tag("a", href=source)
-        link.string = embed.get("title") or (
-            "Watch video" if embed.name == "video" or _is_video(source) else "View embedded content"
-        )
+        title = embed.get("title")
+        if not isinstance(title, str) or not title:
+            is_video = embed.name == "video" or _is_video(source)
+            title = "Watch video" if is_video else "View embedded content"
+        link.string = title
         paragraph = soup.new_tag("p")
         paragraph.append(link)
         embed.replace_with(paragraph)
@@ -148,7 +150,7 @@ def _join_bold(soup: BeautifulSoup) -> None:
     soup.smooth()
     for bold in soup.find_all(BOLD_TAGS):
         previous = bold.previous_sibling
-        if previous is not None and previous.name in BOLD_TAGS:
+        if isinstance(previous, Tag) and previous.name in BOLD_TAGS:
             previous.extend(list(bold.contents))
             bold.replace_with("")
             soup.smooth()
