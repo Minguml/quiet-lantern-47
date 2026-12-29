@@ -3,12 +3,14 @@
 import logging
 import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
 
+from report import publish
 from scraper import fetch_articles, save_articles, select_articles
-from uploader import create_client, estimate_chunks, get_or_create_store, upload_new
+from uploader import create_client, estimate_chunks, get_or_create_store, sync
 
 ARTICLES_DIR = Path(__file__).parent / "articles"
 MIN_ARTICLES = 30  # fewer than this means the source is broken
@@ -31,12 +33,15 @@ def run() -> None:
     documents = save_articles(selected, ARTICLES_DIR)
     log.info("Saved %d of %d articles to %s", len(documents), len(articles), ARTICLES_DIR)
 
-    uploaded = upload_new(client, get_or_create_store(client), documents)
+    result = sync(client, get_or_create_store(client), documents)
+    uploaded = result.added + result.updated
     chunks = sum(estimate_chunks(document.markdown) for document in uploaded)
-    log.info(
-        "Embedded %d files, about %d chunks (estimate); %d files were already stored",
-        len(uploaded), chunks, len(documents) - len(uploaded),
+    summary = (
+        f"added={len(result.added)} updated={len(result.updated)} skipped={len(result.skipped)} "
+        f"files_embedded={len(uploaded)} chunks_embedded~{chunks} (estimate)"
     )
+    log.info(summary)
+    publish(f"{datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S} UTC {summary}")
 
 
 if __name__ == "__main__":

@@ -1,10 +1,12 @@
-"""Upload Markdown articles to a Gemini File Search store and wait for embedding."""
+"""Keep a Gemini File Search store in step with the scraped articles."""
 
 import io
 import logging
 import math
 import time
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 
 from google import genai
 from google.genai import types
@@ -43,20 +45,61 @@ def get_or_create_store(client: genai.Client) -> str:
     return store.name
 
 
-def upload_new(client: genai.Client, store: str, documents: list[Document]) -> list[Document]:
-    """Upload the documents that are not in the store yet, and return them."""
-    stored = {
-        _metadata(document).get("article_id")
-        for document in client.file_search_stores.documents.list(
-            parent=store, config={"page_size": PAGE_SIZE}
-        )
-        if document.state == types.DocumentState.STATE_ACTIVE
-    }
-    new = [document for document in documents if str(document.article_id) not in stored]
+@dataclass
+class SyncResult:
+    added: list[Document] = field(default_factory=list)
+    updated: list[Document] = field(default_factory=list)
+    skipped: list[Document] = field(default_factory=list)
+
+
+def sync(client: genai.Client, store: str, documents: list[Document]) -> SyncResult:
+    """Upload only new and changed documents. Stored articles missing from
+    `documents` are left alone."""
+    stored = _list_stored(client, store)
+    result = SyncResult()
+    for document in documents:
+        getattr(result, classify(document, stored[str(document.article_id)])).append(document)
+
+    def apply(document: Document) -> None:
+        old = stored[str(document.article_id)]
+        current = next((copy for copy in old if _is_current(copy, document)), None)
+        if current is None:
+            _upload(client, store, document)  # returns only once it is searchable
+        # Delete last, so the article never goes missing. If a run dies before this
+        # point, the next one finds the leftover copy here and removes it.
+        for copy in old:
+            if copy is not current:
+                client.file_search_stores.documents.delete(name=copy.name, config={"force": True})
+
     with ThreadPoolExecutor(UPLOAD_THREADS) as pool:
-        # list() re-raises the first upload error, so a failed run exits non-zero
-        list(pool.map(lambda document: _upload(client, store, document), new))
-    return new
+        # list() re-raises the first error, so a failed run exits non-zero
+        list(pool.map(apply, documents))
+    return result
+
+
+def classify(document: Document, stored: list[types.Document]) -> str:
+    if any(_is_current(copy, document) for copy in stored):
+        return "skipped"
+    if any(copy.state == types.DocumentState.STATE_ACTIVE for copy in stored):
+        return "updated"
+    return "added"  # never stored, or every earlier attempt failed
+
+
+def _is_current(copy: types.Document, document: Document) -> bool:
+    return (
+        copy.state == types.DocumentState.STATE_ACTIVE
+        and _metadata(copy).get("hash") == document.hash
+    )
+
+
+def _list_stored(client: genai.Client, store: str) -> defaultdict[str, list[types.Document]]:
+    """Group the stored copies by article ID. Normally there is one per article."""
+    stored = defaultdict(list)
+    for copy in client.file_search_stores.documents.list(
+        parent=store, config={"page_size": PAGE_SIZE}  # the SDK follows every page
+    ):
+        stored[_metadata(copy).get("article_id")].append(copy)
+    return stored
 
 
 def _upload(client: genai.Client, store: str, document: Document) -> None:
