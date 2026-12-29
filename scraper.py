@@ -1,0 +1,62 @@
+"""Download every published Help Center article and save it as Markdown."""
+
+import logging
+from collections import Counter
+from pathlib import Path
+
+import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+
+from converter import article_to_markdown, slugify
+
+API_URL = "https://support.optisigns.com/api/v2/help_center/en-us/articles.json"
+PAGE_SIZE = 100  # the API maximum
+TIMEOUT_SECONDS = 30
+
+log = logging.getLogger(__name__)
+
+
+def fetch_articles() -> list[dict]:
+    """Follow next_page to the end. Any page that still fails after retries raises."""
+    session = requests.Session()
+    retry = Retry(total=4, backoff_factor=1, status_forcelist=[429, 500, 502, 503, 504])
+    session.mount("https://", HTTPAdapter(max_retries=retry))
+
+    articles = {}  # keyed by ID: an article can shift pages while we are reading
+    url, params = API_URL, {"per_page": PAGE_SIZE}
+    while url:
+        response = session.get(url, params=params, timeout=TIMEOUT_SECONDS)
+        response.raise_for_status()
+        page = response.json()
+        for article in page["articles"]:
+            if not article["draft"]:
+                articles[article["id"]] = article
+        log.info("Fetched page %s of %s", page["page"], page["page_count"])
+        url, params = page["next_page"], None  # next_page already has the query
+    return list(articles.values())
+
+
+def assign_slugs(articles: list[dict]) -> dict[int, str]:
+    """Map article ID to a unique slug. Every article in a clash gets its ID added,
+    so names do not depend on the order the API returns them in."""
+    slugs = {article["id"]: slugify(article["title"]) or "article" for article in articles}
+    counts = Counter(slugs.values())
+    return {
+        id_: slug if counts[slug] == 1 else f"{slug}-{id_}" for id_, slug in slugs.items()
+    }
+
+
+def save_articles(articles: list[dict], folder: Path) -> list[Path]:
+    """Write one <slug>.md per article, replacing the files from the last run."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for old_file in folder.glob("*.md"):
+        old_file.unlink()
+
+    slugs = assign_slugs(articles)
+    paths = []
+    for article in articles:
+        path = folder / f"{slugs[article['id']]}.md"
+        path.write_text(article_to_markdown(article), encoding="utf-8")
+        paths.append(path)
+    return paths
