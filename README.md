@@ -33,7 +33,7 @@ docker run -e API_KEY=... main.py
 
 **[Job log](https://gist.github.com/Minguml/c3668ebc0cd363960755bc39b8d55119)**: each run adds a line with its added, updated and skipped counts.
 
-A Render cron job runs the image daily at 01:00 UTC with `MAX_ARTICLES=0`. Each stored article carries its ID and the SHA-256 of its Markdown, so the job needs no disk. A new ID is added, a changed hash is uploaded and then replaces the old copy, and a matching hash is skipped.
+A Render cron job runs the image daily at 00:00 UTC with `MAX_ARTICLES=0`. Each stored article carries its ID and the SHA-256 of its Markdown, so the job needs no disk. A new ID is added, a changed hash is uploaded and then replaces the old copy, and a matching hash is skipped.
 
 ## Chunking
 
