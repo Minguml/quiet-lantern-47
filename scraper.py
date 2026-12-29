@@ -1,7 +1,9 @@
 """Download every published Help Center article and save it as Markdown."""
 
+import hashlib
 import logging
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 
 import requests
@@ -15,6 +17,17 @@ PAGE_SIZE = 100  # the API maximum
 TIMEOUT_SECONDS = 30
 
 log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Document:
+    article_id: int
+    filename: str
+    markdown: str
+
+    @property
+    def hash(self) -> str:
+        return hashlib.sha256(self.markdown.encode("utf-8")).hexdigest()
 
 
 def fetch_articles() -> list[dict]:
@@ -47,16 +60,22 @@ def assign_slugs(articles: list[dict]) -> dict[int, str]:
     }
 
 
-def save_articles(articles: list[dict], folder: Path) -> list[Path]:
+def save_articles(articles: list[dict], folder: Path) -> list[Document]:
     """Write one <slug>.md per article, replacing the files from the last run."""
     folder.mkdir(parents=True, exist_ok=True)
     for old_file in folder.glob("*.md"):
         old_file.unlink()
 
     slugs = assign_slugs(articles)
-    paths = []
+    documents = []
     for article in articles:
-        path = folder / f"{slugs[article['id']]}.md"
-        path.write_text(article_to_markdown(article), encoding="utf-8")
-        paths.append(path)
-    return paths
+        document = Document(
+            article_id=article["id"],
+            filename=f"{slugs[article['id']]}.md",
+            markdown=article_to_markdown(article),
+        )
+        # newline="\n" keeps the files identical on Windows and Linux
+        path = folder / document.filename
+        path.write_text(document.markdown, encoding="utf-8", newline="\n")
+        documents.append(document)
+    return documents
