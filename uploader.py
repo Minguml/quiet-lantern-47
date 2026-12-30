@@ -16,7 +16,7 @@ from scraper import Document
 STORE_NAME = "support-docs"  # fixed, so every run finds the same store
 CHUNK_TOKENS = 512  # the API maximum
 OVERLAP_TOKENS = 100
-CHUNKING = {
+CHUNKING: types.ChunkingConfigDict = {
     "white_space_config": {
         "max_tokens_per_chunk": CHUNK_TOKENS,
         "max_overlap_tokens": OVERLAP_TOKENS,
@@ -39,10 +39,10 @@ def create_client(api_key: str) -> genai.Client:
 def get_or_create_store(client: genai.Client) -> str:
     for store in client.file_search_stores.list():  # the SDK follows every page
         if store.display_name == STORE_NAME:
-            return store.name
+            return _name(store)
     store = client.file_search_stores.create(config={"display_name": STORE_NAME})
     log.info("Created store %s (%s)", STORE_NAME, store.name)
-    return store.name
+    return _name(store)
 
 
 @dataclass
@@ -69,7 +69,7 @@ def sync(client: genai.Client, store: str, documents: list[Document]) -> SyncRes
         # point, the next one finds the leftover copy here and removes it.
         for copy in old:
             if copy is not current:
-                client.file_search_stores.documents.delete(name=copy.name, config={"force": True})
+                client.file_search_stores.documents.delete(name=_name(copy), config={"force": True})
 
     with ThreadPoolExecutor(UPLOAD_THREADS) as pool:
         # list() re-raises the first error, so a failed run exits non-zero
@@ -128,8 +128,19 @@ def _upload(client: genai.Client, store: str, document: Document) -> None:
         raise RuntimeError(f"{document.filename} failed: {operation.error}")
 
 
+def _name(resource: types.FileSearchStore | types.Document) -> str:
+    """The SDK types names as optional, though the API sets one on everything it stores."""
+    if not resource.name:
+        raise RuntimeError("Gemini returned a store or document without a name")
+    return resource.name
+
+
 def _metadata(document: types.Document) -> dict[str, str]:
-    return {item.key: item.string_value for item in document.custom_metadata or []}
+    return {
+        item.key: item.string_value
+        for item in document.custom_metadata or []
+        if item.key and item.string_value
+    }
 
 
 def estimate_chunks(markdown: str) -> int:
